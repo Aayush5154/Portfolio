@@ -136,7 +136,7 @@ Client: iframe /api/portfolio/:id  +  Download HTML -> /api/portfolio/:id/downlo
 
 - CORS is restricted to an origin allowlist from `CLIENT_ORIGIN`, defaulting to `http://localhost:5173` and `http://127.0.0.1:5173`. There is no wildcard. Requests without an `Origin` header (curl, same-origin, server-to-server) are allowed.
 - In development, Vite proxies `/api` to `http://127.0.0.1:${PORT || 5000}`, so the browser sees same-origin requests and the iframe preview works without CORS issues.
-- Preview and download responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Express disables `X-Powered-By`.
+- Preview, download, and resume responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Express disables `X-Powered-By`.
 - All configuration is environment-based (`server/config.js`, `client/vite.config.js`). No secrets are hard-coded. The server loads the project-root `.env` first, then an optional `server/.env` override.
 - LLM failures log only the error class; resume text and API keys are never logged.
 
@@ -149,6 +149,7 @@ Client: iframe /api/portfolio/:id  +  Download HTML -> /api/portfolio/:id/downlo
 npm install
 
 # 2. Optional: create a local env file. Leave both API keys empty to use the fallback parser.
+#    (Windows PowerShell: Copy-Item .env.example .env)
 cp .env.example .env
 
 # 3. Start the API and the Vite client together
@@ -208,7 +209,7 @@ Copy `.env.example` to `.env` and set values as needed. Set `GROQ_API_KEY` or `G
 ## Behaviour when no key is provided
 
 - No active key is configured (for example `GROQ_API_KEY` and `GEMINI_API_KEY` are blank or unset, or `LLM_PROVIDER` names a provider with no key): the server skips the LLM call and runs `fallbackParser.js` directly.
-- The full pipeline still runs: extraction, validation, cleaning, template rendering, in-memory storage, preview, download, and error handling all work the same way.
+- The full pipeline still runs: extraction, validation, cleaning, template rendering, in-memory storage, preview, download, resume viewing, and error handling all work the same way.
 - The API response has `meta.extractor: "fallback"` and `meta.fallbackReason: "MISSING_API_KEY"`. The result view shows the badge **Built with the local parser** and the note "No Groq or Gemini API key is configured. The built-in parser structured this portfolio."
 - When a key is configured but the LLM call fails, the app continues with the fallback parser and reports why in the UI:
   - `TIMEOUT` (30-second timeout), `RATE_LIMIT` (HTTP 429), `AUTH_ERROR` (invalid key), `INVALID_OUTPUT` (invalid JSON/schema after the one retry), `BLOCKED` (safety/recitation block), `NETWORK_ERROR`, or `API_ERROR`.
@@ -438,5 +439,3 @@ During development the following checks were run; the temporary test scripts wer
 - **Build:** `npm run build` succeeds for the client; server modules pass syntax checks.
 
 **Not verified:** a real Gemini API call, and real-world resumes beyond the synthetic samples. Both are documented above as expected behaviour and depend on the environment/key and the variety of input documents.
-#   P o r t f o l i o  
- 
