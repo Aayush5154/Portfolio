@@ -15,6 +15,7 @@ uploads/
 server/uploads/
 
 # Logs and local tooling
+.kiro/
 *.log
 npm-debug.log*
 .DS_Store
