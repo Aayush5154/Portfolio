@@ -1779,11 +1779,28 @@ button.nav-step--active:hover .nav-step-num {
   }
 
   .result-actions {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .result-actions .btn-app {
     width: 100%;
+    min-height: 46px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 0.64rem;
+    letter-spacing: 0.07em;
+  }
+
+  .result-actions .btn-app--primary,
+  .result-actions .btn-app:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .result-actions .btn-app svg {
+    width: 15px;
+    height: 15px;
   }
 
   .preview-live {
@@ -1798,6 +1815,33 @@ button.nav-step--active:hover .nav-step-num {
 
   .error-file span {
     max-width: 220px;
+  }
+}
+
+@media (max-width: 360px) {
+  .nav {
+    gap: 8px;
+  }
+
+  .brand-name {
+    font-size: 0.84rem;
+  }
+
+  .nav-cta {
+    min-height: 38px;
+    padding: 0 11px;
+    font-size: 0.58rem;
+    gap: 6px;
+  }
+
+  .result-actions .btn-app {
+    padding: 0 6px;
+    font-size: 0.58rem;
+    letter-spacing: 0.05em;
+  }
+
+  .preview-frame {
+    min-height: 460px;
   }
 }
 
