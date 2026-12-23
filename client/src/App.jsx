@@ -6,7 +6,7 @@ import ProcessingView from './components/ProcessingView.jsx';
 import ErrorView from './components/ErrorView.jsx';
 import ResultView from './components/ResultView.jsx';
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
 function formatMegabytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -37,7 +37,7 @@ function validateFile(file) {
   if (file.size > MAX_FILE_BYTES) {
     return {
       code: 'FILE_TOO_LARGE',
-      message: `“${file.name}” is ${formatMegabytes(file.size)}. The limit is 5 MB. Choose a smaller PDF and try again.`,
+      message: `“${file.name}” is ${formatMegabytes(file.size)}. The limit is 4 MB. Choose a smaller PDF and try again.`,
     };
   }
 
@@ -49,6 +49,7 @@ export default function App() {
   const [phase, setPhase] = useState('uploading'); // uploading | processing | done
   const [progress, setProgress] = useState(0);
   const [fileInfo, setFileInfo] = useState(null);
+  const [resumeFile, setResumeFile] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const runToken = useRef(0);
@@ -78,6 +79,7 @@ export default function App() {
     setPhase('uploading');
     setProgress(0);
     setFileInfo(null);
+    setResumeFile(null);
     setResult(null);
     setError(null);
   }, []);
@@ -106,6 +108,7 @@ export default function App() {
     }
 
     setFileInfo({ name: file.name, size: file.size });
+    setResumeFile(file);
     setError(null);
     setResult(null);
     setProgress(6);
@@ -163,7 +166,9 @@ export default function App() {
 
       {status === 'error' ? <ErrorView error={error} onReset={reset} /> : null}
 
-      {status === 'success' && result ? <ResultView result={result} onReset={reset} /> : null}
+      {status === 'success' && result ? (
+        <ResultView result={result} resumeFile={resumeFile} onReset={reset} />
+      ) : null}
     </div>
   );
 }

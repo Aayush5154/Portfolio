@@ -6,16 +6,16 @@ dist/
 client/dist/
 
 # Local environment files (never commit secrets)
-.env
-.env.*
+.env*
 !.env.example
 
-# Uploads are kept in memory, but ignore this folder if one is added locally
+# Uploads never touch disk, but ignore this folder if one is added locally
 uploads/
 server/uploads/
 
 # Logs and local tooling
 .kiro/
+.vercel/
 *.log
 npm-debug.log*
 .DS_Store

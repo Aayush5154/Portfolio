@@ -1,19 +1,36 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { upload } from '../middleware/upload.js';
 import { AppError } from '../utils/AppError.js';
 import { extractPdf } from '../services/pdfParser.js';
 import { structureResume } from '../services/resumeService.js';
 import { renderPortfolio } from '../templates/portfolio.js';
-import { savePortfolio } from '../services/portfolioStore.js';
 
 const router = Router();
 
 const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
 
+function downloadFilename(name) {
+  const slug = String(name ?? '')
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40)
+    .replace(/-$/g, '');
+
+  return slug ? `portfolio-${slug}.html` : 'portfolio.html';
+}
+
 /**
  * POST /api/upload
  * multipart/form-data with a single "resume" field.
- * Pipeline: validate -> extract text/links -> LLM or fallback -> validate/clean -> render -> store.
+ * Pipeline: validate -> extract text/links -> LLM or fallback -> validate/clean -> render.
+ * Stateless: the rendered HTML is returned in the response so preview and download work
+ * on serverless instances without shared storage.
  */
 router.post('/upload', upload.single('resume'), async (req, res, next) => {
   try {
@@ -37,18 +54,11 @@ router.post('/upload', upload.single('resume'), async (req, res, next) => {
     const { text, links, pages } = await extractPdf(file.buffer);
     const { data, meta } = await structureResume({ text, links });
     const html = renderPortfolio(data);
-    const id = savePortfolio({
-      data,
-      html,
-      meta,
-      resume: { buffer: file.buffer, filename: file.originalname || 'resume.pdf' },
-    });
 
     res.status(201).json({
-      id,
-      previewUrl: `/api/portfolio/${id}`,
-      downloadUrl: `/api/portfolio/${id}/download`,
-      resumeUrl: `/api/portfolio/${id}/resume`,
+      id: randomUUID(),
+      filename: downloadFilename(data.name),
+      html,
       data,
       meta: {
         ...meta,

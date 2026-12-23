@@ -2,7 +2,7 @@ import { AlertIcon, ArrowRightIcon, CheckIcon, FileTextIcon } from './Icons.jsx'
 
 const TIPS = [
   'Upload a PDF file, not a Word document or an image.',
-  'Keep the file at 5 MB or smaller.',
+  'Keep the file at 4 MB or smaller.',
   'Use a text-based PDF with selectable text, not a scan or photo.',
   'Remove any password or export the resume again if it is damaged.',
 ];

@@ -5,7 +5,7 @@ import { AppError } from '../utils/AppError.js';
 function normalizeMulterError(error) {
   switch (error.code) {
     case 'LIMIT_FILE_SIZE':
-      return new AppError('Your file is larger than 5 MB. Upload a smaller PDF and try again.', {
+      return new AppError('Your file is larger than 4 MB. Upload a smaller PDF and try again.', {
         status: 413,
         code: 'FILE_TOO_LARGE',
       });

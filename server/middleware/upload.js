@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { AppError } from '../utils/AppError.js';
 
 /**
- * Memory storage keeps the uploaded file off disk. The 5 MB limit is enforced here,
+ * Memory storage keeps the uploaded file off disk. The 4 MB limit is enforced here,
  * and the MIME type is checked before the buffer reaches the route.
  * The route checks the %PDF- magic bytes as a second layer.
  */

@@ -44,7 +44,7 @@ export function uploadResume(file, { onProgress } = {}) {
     xhr.onerror = () => {
       reject(
         new ApiError(
-          'We could not reach the server. Check your connection and make sure the API server is running, then try again.',
+          'We could not reach the server. Check your connection and try again.',
           'NETWORK_ERROR'
         )
       );
@@ -80,7 +80,7 @@ export function uploadResume(file, { onProgress } = {}) {
       const message =
         body?.error?.message ||
         (xhr.status >= 500
-          ? 'The server could not complete the request. Make sure the API server is running, then try again.'
+          ? 'The server could not complete the request. Please try again in a moment.'
           : 'The upload could not be completed. Please try again.');
 
       reject(new ApiError(message, code, xhr.status));

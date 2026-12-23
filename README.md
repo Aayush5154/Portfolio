@@ -2,11 +2,13 @@
 
 Upload a PDF resume and get a polished, responsive, self-contained portfolio website. The app reads the resume, organises it into a fixed JSON schema, previews the generated site in the browser, and lets the user download it as one HTML file with inline CSS, a small inline script, and no external JavaScript or network requests.
 
+**Live demo:** <https://resume-to-portfolio-five.vercel.app>
+
 It works end to end **without an API key**: Groq or Gemini is used when its key is set (`GROQ_API_KEY` or `GEMINI_API_KEY`), and a deterministic local parser takes over when no key is set or the LLM call fails.
 
 ## Overview
 
-- **Input:** one text-based PDF resume (up to 5 MB), through drag-and-drop or a file picker.
+- **Input:** one text-based PDF resume (up to 4 MB), through drag-and-drop or a file picker.
 - **Output:** structured resume data, a live iframe preview, and a downloadable standalone portfolio HTML file.
 - **No manual data entry:** every step from PDF upload to rendered portfolio is automatic.
 - **Reliable default path:** Groq or Gemini structured extraction first, then the local heuristic parser as a fallback. Both paths produce the same validated schema, so the template and endpoints do not change.
@@ -21,7 +23,8 @@ It works end to end **without an API key**: Groq or Gemini is used when its key 
 | PDF handling | `pdf-parse` 2.4 (PDF.js based) | Extracts text and link annotations |
 | Validation | `zod` 4 | Tolerant input shape, strict output cleaning |
 | LLM | Groq (OpenAI-compatible chat completions) or Gemini (`generateContent`) | Groq `openai/gpt-oss-120b` or Gemini `gemini-3.8-flash` by default; raw `fetch`, no SDK |
-| Storage | In-memory `Map` | UUID IDs, 1-hour TTL, max 200 entries |
+| Storage | Stateless (none on the server) | Rendered HTML is returned in the upload response; the client previews and downloads it from memory with Blob URLs |
+| Deployment | Vercel (single project) | Vite build served as static files; Express API runs as one Node.js Function (`api/index.js`) |
 | Dev tooling | `concurrently`, `pdfkit` (sample generation only) | `npm run dev`, `npm run generate:sample` |
 
 Out of scope by design: database, authentication, Redis, multiple templates, and CSS frameworks.
@@ -30,7 +33,7 @@ Out of scope by design: database, authentication, Redis, multiple templates, and
 
 - Drag-and-drop or click-to-browse PDF upload with client-side and server-side validation.
 - MIME type check (`application/pdf`) **and** `%PDF-` magic-byte check.
-- 5 MB upload limit enforced in both the browser and multer.
+- 4 MB upload limit enforced in both the browser and multer (kept under Vercel Functions' 4.5 MB request-body cap).
 - PDF text extraction plus hyperlink extraction from PDF link annotations and URL regex scan.
 - Groq or Gemini extraction with a JSON-only prompt, code-fence stripping, zod validation, and a single retry for invalid JSON or schema failures. Pick the provider with `LLM_PROVIDER`.
 - 30-second LLM timeout, configurable with `LLM_TIMEOUT_MS`.
@@ -39,7 +42,7 @@ Out of scope by design: database, authentication, Redis, multiple templates, and
 - Conditional sections only: no empty headings, no placeholder text, and no invented content.
 - All user-derived text is HTML-escaped; links are restricted to `http(s)`, `mailto:`, and `tel:` schemes.
 - Responsive layout with a CSS-only collapsing mobile menu and CSS-only theme switch. The generated portfolio has no external scripts or network requests; one small inline script renders the hero lens effect and handles drag-to-reorder for project cards.
-- Result view with a sandboxed iframe preview, **Download HTML**, **View resume** (opens the uploaded PDF in a new tab), **View full screen**, and **Upload another** actions.
+- Result view with a sandboxed `srcdoc` iframe preview, **Download HTML**, **View resume** (opens the locally held PDF blob in a new tab), **View full screen**, and **Upload another** actions.
 - Clear, specific error messages for invalid files, size limits, corrupt PDFs, password-protected PDFs, and scanned/image-only PDFs, with a **Try another resume** action.
 - Real upload progress via `XMLHttpRequest`, then an eased progress bar while the server extracts and renders.
 
@@ -51,7 +54,7 @@ React client (Vite, 127.0.0.1:5173)
   v
 Express API (127.0.0.1:5000)
   |
-  |-- multer memory storage -> MIME check + 5 MB limit
+  |-- multer memory storage -> MIME check + 4 MB limit
   |-- routes/upload.js -> %PDF- magic-byte check
   |-- services/pdfParser.js -> text + link annotations + URLs found in text
   |-- services/resumeService.js
@@ -62,17 +65,16 @@ Express API (127.0.0.1:5000)
   |      v
   |-- services/validator.js -> zod schema, cleanup, dedupe, safe URLs
   |-- templates/portfolio.js -> self-contained HTML (inline CSS + one small inline script)
-  |-- services/portfolioStore.js -> in-memory Map (UUID, TTL); keeps cleaned data, HTML, and PDF buffer
-  |-- 201 JSON { id, previewUrl, downloadUrl, resumeUrl, data, meta }
+  |-- 201 JSON { id, filename, html, data, meta } (nothing stored on the server)
   v
-Client: iframe /api/portfolio/:id  +  Download HTML -> /api/portfolio/:id/download  +  View resume -> /api/portfolio/:id/resume
+Client: preview via iframe srcdoc  +  Download / full screen via Blob URL  +  View resume from the local File object
 ```
 
 ### 1. Upload and PDF extraction
 
 - `POST /api/upload` accepts one PDF in the `resume` field using multer memory storage (`server/middleware/upload.js`).
-- multer checks the MIME type and enforces the 5 MB limit; `server/routes/upload.js` then checks the first five bytes for `%PDF-`. A renamed text file with a fake `application/pdf` MIME type is rejected with `INVALID_PDF`.
-- `server/services/pdfParser.js` uses `pdf-parse` (v2) to extract raw text, page count, and link annotations (`getInfo({ parsePageInfo: true })`). URLs in the visible text are also scanned with a regex, then merged and deduplicated. A failed annotation lookup does not discard readable text.
+- multer checks the MIME type and enforces the 4 MB limit; `server/routes/upload.js` then checks the first five bytes for `%PDF-`. A renamed text file with a fake `application/pdf` MIME type is rejected with `INVALID_PDF`.
+- `server/services/pdfParser.js` uses `pdf-parse` (v2) with the inline worker from `pdf-parse/worker` and its `CanvasFactory`, so PDF.js runs the same way in a serverless function as it does locally without relying on a separately traced worker file. It extracts raw text, page count, and link annotations (`getInfo({ parsePageInfo: true })`). URLs in the visible text are also scanned with a regex, then merged and deduplicated. A failed annotation lookup does not discard readable text.
 - PDF errors are mapped to clear API errors: password-protected, corrupt/unreadable, or no selectable text (fewer than 30 non-whitespace characters, which catches scanned/image-only PDFs).
 - Extracted text is normalised (line endings, non-breaking spaces, zero-width characters, trailing spaces) while preserving line breaks for the fallback parser.
 
@@ -112,31 +114,32 @@ Client: iframe /api/portfolio/:id  +  Download HTML -> /api/portfolio/:id/downlo
 - **Security:** all resume-derived text and attribute values pass through `escapeHtml()`. Links are validated before reaching the template. The document includes a restrictive CSP meta tag (`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:`), which allows only inline code and local `data:`/`blob:` images, so the page cannot fetch anything from the network. The only script is a small inline helper that moves the hero glass lens (and builds its displacement-map filter where supported) and reorders project cards on drag or arrow keys. It is omitted entirely when there is no hero and fewer than two projects.
 - **Self-contained:** all CSS is inline; the portfolio uses display and monospace font stacks with system fallbacks, so it makes zero network requests. It opens cleanly from a downloaded file with no server.
 - **Responsive and accessible:** semantic landmarks, skip link, focus-visible styles, labelled navigation and sections, `aria-hidden` decoration, sufficient contrast, and a CSS-only mobile nav (hidden checkbox plus label) at widths up to 820 px.
-- The server-rendered HTML is stored once per generated ID, so preview and download return the exact same bytes. Preview responses add an HTTP CSP with `frame-ancestors`, and download responses set `Content-Disposition: attachment`.
+- The server-rendered HTML is returned once in the `POST /api/upload` response. The client uses those exact same bytes for both the iframe preview (`srcdoc`) and the Blob download, so what the user previews is what they save.
 
-### 4. Storage and endpoints
+### 4. Stateless response and endpoints
 
-- `server/services/portfolioStore.js` keeps `{ data, html, meta, resume, createdAt }` in a `Map` keyed by a UUID. Entries expire after one hour and the store is capped at 200 entries, evicting the oldest first.
-- `resume` holds the uploaded PDF buffer and original filename so **View resume** can serve the file inline during the same one-hour TTL. Nothing is written to disk, and raw extracted resume text is never stored. Restarting the server clears all generated portfolios and uploaded files; that is acceptable for this scope because there is no database by design.
-- The client uses `POST /api/upload` for creation and the three returned URLs for preview, download, and viewing the original resume. Portfolio IDs are non-guessable UUIDs, and unknown or expired IDs return a clear `404`.
+- The API keeps no portfolios: `POST /api/upload` renders the HTML and returns `{ id, filename, html, data, meta }` directly. The request buffer is released when the response is sent; nothing is written to disk or to a database.
+- Because there is no server-side store, preview/download/resume are not separate endpoints. A refresh or a new upload simply starts over. The downloaded HTML file is permanent and self-contained.
+- The client derives the download filename from `filename` (for example `portfolio-aarav-mehta.html`), previews the HTML in a sandboxed iframe, opens full screen from a Blob URL, and opens the original PDF from the local `File` object. Blob URLs are revoked when the result view unmounts.
+- This design is what makes the single-project Vercel deployment reliable: Vercel Functions can run on different instances or cold-start, so an in-memory `Map` would randomly lose portfolios. Returning the HTML in the response needs no external store and has no TTL or 404 race.
 
 ### 5. Frontend
 
 - `client/src/App.jsx` is a small state machine: `idle -> processing -> success | error`.
-- Client-side validation gives instant feedback for wrong file type, empty files, and files over 5 MB. The server repeats every check for safety.
+- Client-side validation gives instant feedback for wrong file type, empty files, and files over 4 MB. The server repeats every check for safety.
 - Upload progress comes from `XMLHttpRequest.upload.onprogress`; after the upload completes, the progress bar eases toward 92% while the server works, and completes at 100% when the response arrives. It does not claim an exact server-side percentage.
-- The result view renders the preview in a sandboxed iframe (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`, deliberately without `allow-same-origin`, so the portfolio cannot read or modify the app page). The sandbox allows the inline lens/reorder script and external project links. Alongside it are **Download HTML** (a `download` link plus server `Content-Disposition`), **View resume** (opens the uploaded PDF from `/api/portfolio/:id/resume` in a new tab), **View full screen** (opens `/api/portfolio/:id` in a new tab so the portfolio runs on its own URL without the app around it), and **Upload another**.
+- The result view renders the preview in a sandboxed iframe (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`, deliberately without `allow-same-origin`, so the portfolio cannot read or modify the app page) using `srcdoc={html}`. The sandbox allows the inline lens/reorder script and external project links. Alongside it are **Download HTML** (a `download` link backed by a Blob URL of the returned HTML), **View resume** (opens a Blob URL of the locally held PDF in a new tab), **View full screen** (opens the HTML Blob URL in a new tab so the portfolio runs without the app around it), and **Upload another**.
 - Errors show a clear message and a **Try another resume** button. Network failures and timeouts on the client are also handled.
 - The app UI uses a clean white-and-green developer theme: off-white paper, near-black ink, spring-green accents, dark terminal-style panels, condensed display type and mono labels. It uses Google Fonts (Anton and IBM Plex Mono) with system fallbacks; the generated portfolio itself does not load external fonts.
-- The uploaded PDF is kept in the same in-memory store entry (within the one-hour TTL) and served inline at `/api/portfolio/:id/resume`, so **View resume** can open the original file during that time.
 - A clean white sticky nav sits above every view. The nav's step pills (`01 Upload`, `02 Build`, `03 Preview`) highlight the current stage, and the right-hand pill opens the file picker on the landing page or starts over from the other stages.
 - The landing page pairs an oversized `Resume in. / Portfolio out.` hero (second line in deep green) with a light, dashed-border upload card and a three-step "How it works" list. The privacy notes sit in a dark green-black band below.
 
 ### 6. CORS, headers, and configuration
 
 - CORS is restricted to an origin allowlist from `CLIENT_ORIGIN`, defaulting to `http://localhost:5173` and `http://127.0.0.1:5173`. There is no wildcard. Requests without an `Origin` header (curl, same-origin, server-to-server) are allowed.
+- On Vercel the deployment's own URLs are added automatically from `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_BRANCH_URL`, and `VERCEL_URL`, so same-origin browser uploads work without extra configuration. Add a custom domain to `CLIENT_ORIGIN` if you attach one.
 - In development, Vite proxies `/api` to `http://127.0.0.1:${PORT || 5000}`, so the browser sees same-origin requests and the iframe preview works without CORS issues.
-- Preview, download, and resume responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Express disables `X-Powered-By`.
+- API responses are not cached (the only endpoint is a `POST`) and Express disables `X-Powered-By`.
 - All configuration is environment-based (`server/config.js`, `client/vite.config.js`). No secrets are hard-coded. The server loads the project-root `.env` first, then an optional `server/.env` override.
 - LLM failures log only the error class; resume text and API keys are never logged.
 
@@ -184,6 +187,29 @@ npm run dev:client
 3. Click **Download HTML** and open the downloaded `portfolio-aarav-mehta.html` directly from disk. It should render completely offline with working nav links and no console errors.
 4. Click **Upload another** and upload a non-PDF file (for example a `.txt`). The error view should explain that the file is not a PDF and offer **Try another resume**.
 
+## Deploy on Vercel
+
+The frontend and API deploy together as one Vercel project. `vercel.json` runs `npm ci` and `npm run build`, serves `client/dist` as static files, rewrites `/api/*` to the single Node.js Function in `api/index.js`, and gives the function a 90-second `maxDuration` (enough for the 30-second LLM timeout, one retry, and PDF parsing).
+
+Live demo: <https://resume-to-portfolio-five.vercel.app>
+
+**Steps**
+
+1. Import the repository at <https://vercel.com/new> (or link it with the CLI: `vercel link --yes --project resume-to-portfolio`).
+2. Add the environment variables in **Project → Settings → Environment Variables** (or with `vercel env add <NAME> --environment production --value <value>`):
+   - `GROQ_API_KEY` (recommended), or `GEMINI_API_KEY`
+   - `GROQ_MODEL`, `GEMINI_MODEL`, `LLM_PROVIDER`, `LLM_TIMEOUT_MS` (optional; sensible defaults exist)
+   You can leave both API keys empty to use the local fallback parser.
+3. Deploy with `vercel deploy --prod` (or connect Git with `vercel git connect` so every push to `main` deploys).
+4. Open the production URL and upload `samples/sample-resume.pdf`. The result view previews and downloads entirely in the browser; the API keeps no state between requests.
+
+**Notes**
+
+- `CLIENT_ORIGIN` does not need to include the `.vercel.app` URL: the API automatically allows `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_BRANCH_URL`, and `VERCEL_URL`. Add any custom domain to `CLIENT_ORIGIN` in the Vercel dashboard (for example `CLIENT_ORIGIN=https://portfolio.example.com`).
+- Uploads are capped at **4 MB** so the multipart request stays under the Vercel Functions **4.5 MB** request-body limit.
+- `server/services/pdfParser.js` imports `pdf-parse/worker` and sets the inline PDF.js worker with `getData()`, which avoids missing native canvas/worker files in serverless bundles. `vercel.json` also includes `node_modules/@napi-rs/**` for the canvas bindings.
+- Keep `.env` local only; none of the secrets are committed. `api/package.json` marks `api/index.js` as ESM so the root non-module `package.json` does not break the import of `server/app.js`.
+
 ## API key configuration
 
 Copy `.env.example` to `.env` and set values as needed. Set `GROQ_API_KEY` or `GEMINI_API_KEY` (or both, with `LLM_PROVIDER`) for AI extraction.
@@ -197,19 +223,19 @@ Copy `.env.example` to `.env` and set values as needed. Set `GROQ_API_KEY` or `G
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used by the generateContent call |
 | `PORT` | `5000` | Express API port; also drives the Vite `/api` proxy target |
 | `HOST` | `127.0.0.1` | API bind address |
-| `CLIENT_ORIGIN` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed browser origins for CORS and iframe `frame-ancestors` |
+| `CLIENT_ORIGIN` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed browser origins for CORS; Vercel deployment URLs are added automatically |
 | `LLM_TIMEOUT_MS` | `30000` | Per-attempt LLM request timeout in milliseconds |
 | `VITE_API_BASE_URL` | empty | Optional client override. Empty means "same origin, use the Vite `/api` proxy in dev". Set to the API origin for separate deployments |
 
 - Create a Groq key at <https://console.groq.com/keys> and set `GROQ_API_KEY=...`, or create a free Gemini key at <https://aistudio.google.com/apikey> and set `GEMINI_API_KEY=...`. Restart the API server after a change. Never commit `.env`; `.gitignore` ignores `.env` and `.env.*` except `.env.example`.
 - With both keys set, `LLM_PROVIDER=auto` uses Groq. Set `LLM_PROVIDER=gemini` to use Gemini instead. The API server log line shows which provider is active.
 - `server/config.js` reads the project-root `.env` and then an optional `server/.env` (which overrides it). Vite reads the same root `.env`.
-- For a separate frontend/backend deployment, build the client with `VITE_API_BASE_URL=https://your-api-host` and add the client origin to `CLIENT_ORIGIN` (so both CORS and the preview iframe's `frame-ancestors` allow it).
+- For a separate frontend/backend deployment, build the client with `VITE_API_BASE_URL=https://your-api-host` and add the client origin to `CLIENT_ORIGIN` (for CORS).
 
 ## Behaviour when no key is provided
 
 - No active key is configured (for example `GROQ_API_KEY` and `GEMINI_API_KEY` are blank or unset, or `LLM_PROVIDER` names a provider with no key): the server skips the LLM call and runs `fallbackParser.js` directly.
-- The full pipeline still runs: extraction, validation, cleaning, template rendering, in-memory storage, preview, download, resume viewing, and error handling all work the same way.
+- The full pipeline still runs: extraction, validation, cleaning, template rendering, stateless response, browser preview, download, resume viewing, and error handling all work the same way.
 - The API response has `meta.extractor: "fallback"` and `meta.fallbackReason: "MISSING_API_KEY"`. The result view shows the badge **Built with the local parser** and the note "No Groq or Gemini API key is configured. The built-in parser structured this portfolio."
 - When a key is configured but the LLM call fails, the app continues with the fallback parser and reports why in the UI:
   - `TIMEOUT` (30-second timeout), `RATE_LIMIT` (HTTP 429), `AUTH_ERROR` (invalid key), `INVALID_OUTPUT` (invalid JSON/schema after the one retry), `BLOCKED` (safety/recitation block), `NETWORK_ERROR`, or `API_ERROR`.
@@ -220,15 +246,14 @@ Copy `.env.example` to `.env` and set values as needed. Set `GROQ_API_KEY` or `G
 ### `POST /api/upload`
 
 - Content type: `multipart/form-data`
-- Field: `resume` (single PDF file, max 5 MB)
+- Field: `resume` (single PDF file, max 4 MB)
 - Success: `201 Created`
 
 ```json
 {
   "id": "6f0617aa-556b-45ba-9025-4e5f2dd7e682",
-  "previewUrl": "/api/portfolio/6f0617aa-556b-45ba-9025-4e5f2dd7e682",
-  "downloadUrl": "/api/portfolio/6f0617aa-556b-45ba-9025-4e5f2dd7e682/download",
-  "resumeUrl": "/api/portfolio/6f0617aa-556b-45ba-9025-4e5f2dd7e682/resume",
+  "filename": "portfolio-aarav-mehta.html",
+  "html": "<!doctype html> ... (self-contained portfolio document)",
   "data": {
     "name": "Aarav Mehta",
     "headline": "Senior Software Engineer",
@@ -256,17 +281,9 @@ Copy `.env.example` to `.env` and set values as needed. Set `GROQ_API_KEY` or `G
 }
 ```
 
-### `GET /api/portfolio/:id`
+`html` is the complete self-contained portfolio document. The client previews it in an iframe and downloads it as `filename` (derived from the extracted name, for example `portfolio-aarav-mehta.html`, or `portfolio.html` if no name is available). The original PDF is never stored; **View resume** uses the `File` the user selected.
 
-Returns the rendered portfolio HTML (`text/html; charset=utf-8`) for the iframe preview or direct viewing. Includes CSP and security headers.
-
-### `GET /api/portfolio/:id/download`
-
-Returns the same HTML as an attachment. The filename is derived from the extracted name, for example `portfolio-aarav-mehta.html`, or `portfolio.html` if no name is available.
-
-### `GET /api/portfolio/:id/resume`
-
-Returns the original uploaded PDF (`application/pdf`, `Content-Disposition: inline`) so the result page can offer **View resume** without a separate upload. It uses the same in-memory entry and therefore the same one-hour TTL; an unknown/expired ID returns `404 PORTFOLIO_NOT_FOUND`, and an entry without the PDF returns `404 RESUME_NOT_FOUND`. The filename is sanitised before it is placed in the header.
+There are no `GET /api/portfolio/:id*` endpoints anymore. Any unknown API route returns `404 NOT_FOUND`; the API is stateless, so there is no expiry or portfolio-not-found case.
 
 ### Error response shape
 
@@ -279,7 +296,7 @@ Returns the original uploaded PDF (`application/pdf`, `Content-Disposition: inli
 }
 ```
 
-Portfolios live in memory for one hour (or until the server restarts). After that, preview/download/resume calls return `404 PORTFOLIO_NOT_FOUND`; the UI message asks the user to upload the resume again.
+Because the API is stateless, a generated portfolio exists only in the browser tab that received it. Refreshing the page or closing the tab discards it; the downloaded HTML file is the permanent copy.
 
 ## Error handling summary
 
@@ -291,12 +308,10 @@ All server errors leave through `server/middleware/errorHandler.js`. Every error
 | Wrong field name / multiple files | multer + error handler | 400 | `INVALID_UPLOAD` | "Upload one PDF file in the \"resume\" field." |
 | Non-PDF MIME type | client pre-check, multer `fileFilter` | 415 | `UNSUPPORTED_FILE_TYPE` | "That file is not a PDF. Upload a PDF resume and try again." |
 | Fake `.pdf` (missing `%PDF-`) | client/server check | 415 | `INVALID_PDF` | "That file is not a valid PDF. Check that it is a real PDF..." |
-| File over 5 MB | client pre-check, multer limit | 413 | `FILE_TOO_LARGE` | "Your file is larger than 5 MB. Upload a smaller PDF and try again." |
+| File over 4 MB | client pre-check, multer limit | 413 | `FILE_TOO_LARGE` | "Your file is larger than 4 MB. Upload a smaller PDF and try again." |
 | Corrupt/unreadable PDF | `pdfParser.js` | 422 | `PDF_CORRUPT` | "This PDF could not be read. It may be damaged or corrupt. Export it again and retry." |
 | Password-protected PDF | `pdfParser.js` | 422 | `PDF_PASSWORD_PROTECTED` | "This PDF is password-protected. Remove the password, save a new copy, and upload it again." |
 | Scanned/image-only PDF (no selectable text) | `pdfParser.js` | 422 | `PDF_NO_TEXT` | Explains that no selectable text was found and asks for a text-based PDF |
-| Expired/unknown portfolio ID | `routes/portfolio.js` | 404 | `PORTFOLIO_NOT_FOUND` | "This portfolio link is invalid or has expired. Upload your resume again..." |
-| Original PDF missing from a stored entry | `routes/portfolio.js` | 404 | `RESUME_NOT_FOUND` | "The original resume is not available for this portfolio anymore. Upload the resume again." |
 | Disallowed browser origin | CORS middleware | 403 | `CORS_NOT_ALLOWED` | Request is refused by the API |
 | Unknown API route | `app.js` | 404 | `NOT_FOUND` | "API route not found." |
 | LLM failure (no key, timeout, 429, auth, invalid output, blocked, network) | `resumeService.js` | 201 | — | Not shown as an error: the fallback parser continues, and the result view explains which fallback path was used |
@@ -312,6 +327,10 @@ Client-side ordering: MIME/extension check, empty file check, size check, then u
 ├── .gitignore                   # node_modules, .env*, dist, uploads, logs
 ├── package.json                 # npm workspaces + root dev/build/start scripts
 ├── package-lock.json
+├── vercel.json                  # Vercel build, static output, /api rewrite, function settings
+├── api/
+│   ├── index.js                 # Vercel Node.js Function entry point
+│   └── package.json             # Marks the function folder as ESM
 ├── README.md
 ├── client/                      # React + Vite frontend
 │   ├── index.html
@@ -339,15 +358,13 @@ Client-side ordering: MIME/extension check, empty file check, size check, then u
 │   │   ├── upload.js            # multer memory storage, MIME + size checks
 │   │   └── errorHandler.js      # Central API error formatting
 │   ├── routes/
-│   │   ├── upload.js            # POST /api/upload
-│   │   └── portfolio.js         # GET /api/portfolio/:id, /download, /resume
+│   │   └── upload.js            # POST /api/upload (stateless response with rendered HTML)
 │   ├── services/
-│   │   ├── pdfParser.js         # Text, links, page count, PDF error mapping
+│   │   ├── pdfParser.js         # Text, links, page count, PDF error mapping, inline PDF.js worker
 │   │   ├── llm.js               # Groq and Gemini calls, prompt, retry, fence stripping
 │   │   ├── fallbackParser.js    # No-key / failure heuristic parser
 │   │   ├── validator.js         # zod schema + cleaning + URL safety
-│   │   ├── resumeService.js     # LLM-then-fallback orchestration
-│   │   └── portfolioStore.js    # In-memory TTL store
+│   │   └── resumeService.js     # LLM-then-fallback orchestration
 │   ├── templates/
 │   │   └── portfolio.js         # Self-contained HTML template + inline CSS and lens/reorder script
 │   ├── utils/
@@ -405,37 +422,37 @@ All screenshots were captured from the running app using `samples/sample-resume.
 2. **One provider boundary file.** All Groq- and Gemini-specific code lives in `server/services/llm.js`; `resumeService.js` only picks the active provider, calls `extractResumeWithLLM()`, and catches `LlmError`. Adding or swapping a provider means adding one HTTP call and keeping the shared prompt, not rewriting routes or validation. Using raw `fetch` avoids adding SDK dependencies and makes both request shapes visible. Gemini support is opt-in through `GEMINI_API_KEY` and `LLM_PROVIDER`, so it adds no cost to the Groq path.
 3. **Retry only when retrying can help.** Invalid JSON, schema mismatches, and empty output are model-output problems, so the code retries once with a short repair note. Timeouts, 429s, auth failures, and network errors are not retried with the same request; they go straight to the fallback to avoid making users wait twice for a failing service.
 4. **Validate at both boundaries.** The browser gives immediate feedback for wrong type and oversize files. The server repeats those checks and adds the real `%PDF-` signature check, PDF parsing, and zod validation because client checks are only a convenience. zod's input is tolerant of nulls and loose lists (common LLM output), while the cleaning pass produces a strict canonical object for the template.
-5. **Security in depth for a user-content-to-HTML pipeline.** Text and attributes are escaped in the template, URLs are limited to safe schemes before rendering, the iframe is sandboxed without same-origin access, the generated document has a restrictive CSP (it cannot fetch anything over the network) and only one small self-contained inline script, and the preview response adds `frame-ancestors`. Uploaded files and raw resume text never touch disk; the PDF buffer lives only in the in-memory entry for the one-hour TTL.
-6. **Render once, serve twice.** The portfolio HTML is generated once after validation, stored under a UUID, and returned byte-for-byte for preview and download. This avoids drift between what the user sees and what they save, and makes both GET endpoints simple and fast.
-7. **In-memory storage is deliberate for this scope.** A database is explicitly out of scope. A `Map` with UUID keys, a one-hour TTL, and a 200-entry cap is enough for a single-process demo and shows awareness of leaks and enumeration. I would replace it with object storage plus a database record (or signed URLs) if portfolios needed to survive restarts or be shared later.
+5. **Security in depth for a user-content-to-HTML pipeline.** Text and attributes are escaped in the template, URLs are limited to safe schemes before rendering, the iframe is sandboxed without same-origin access, and the generated document has a restrictive CSP (it cannot fetch anything over the network) and only one small self-contained inline script. Uploaded files and raw resume text never touch disk or any database; the PDF buffer and extracted text live only in request memory and are released after the response.
+6. **Render once, deliver once.** The portfolio HTML is generated once after validation and returned in the upload response. The client uses those exact bytes for the iframe preview (`srcdoc`) and the Blob download, so preview and saved file never drift apart. It also removes the expiry/404 failure mode: the artifact is already in the browser when the request succeeds.
+7. **Stateless by design for serverless.** Vercel Functions may cold-start or run on different instances, so an in-memory `Map` would lose portfolios unpredictably and an external store would add setup and cost to this assignment. Returning the rendered HTML in the response keeps the deployment to one project with no database. The tradeoff is no shareable portfolio URLs; if those were required, I would add object storage (for example Vercel Blob or S3) with a database/Redis record and signed URLs or a short TTL.
 8. **Static output, not a mini-site.** The generated portfolio is one HTML file with inline CSS, system fonts, one small inline script, no external JS, and a CSS-only mobile menu and theme switch. It can be emailed, committed, or opened from disk, and it doesn't depend on the Node server or any third-party CDN.
 9. **No fake precision in progress reporting.** Real upload progress comes from XHR events; server processing time is unknown, so the bar eases toward 92% instead of jumping to arbitrary milestones. That is honest and still gives continuous feedback.
 10. **PDF link extraction is best-effort.** Link annotations are read with pdf-parse's page info where available, and visible URLs in text are also scanned. Annotation failure does not fail the request; regex fallback still finds URLs. The redirect/LinkedIn shortener limitation is inherent to resume PDFs and is acceptable for this scope.
 
 ## Scope decisions and limitations
 
-**Included, as specified:** single PDF upload flow, Groq or Gemini structured extraction with strict JSON prompt, local fallback parser, zod validation and cleaning, one server-rendered portfolio template (with a CSS-only light/dark switch, draggable hero lens, and reorderable project deck), in-memory storage, preview iframe, HTML download, original-resume viewing, clear error states, responsive frontend, README, env example, sample PDF, screenshots.
+**Included, as specified:** single PDF upload flow, Groq or Gemini structured extraction with strict JSON prompt, local fallback parser, zod validation and cleaning, one server-rendered portfolio template (with a CSS-only light/dark switch, draggable hero lens, and reorderable project deck), stateless response with browser preview and HTML download, original-resume viewing from the local file, clear error states, responsive frontend, Vercel single-project configuration, README, env example, sample PDF, screenshots.
 
-**Explicitly out of scope (not built):** authentication/user accounts, database, Redis/cache, multiple portfolio templates or app-level theme switching (the generated portfolio has its own light/dark switch), manual data editing in the UI, OCR for scanned PDFs, PDF output, deployment/CI configuration, analytics, and third-party integrations. The app is a single-user local tool; there is no admin panel, no user dashboard, and no share-link management.
+**Explicitly out of scope (not built):** authentication/user accounts, database, Redis/object storage, shareable portfolio links, multiple portfolio templates or app-level theme switching (the generated portfolio has its own light/dark switch), manual data editing in the UI, OCR for scanned PDFs, PDF output, CI pipelines beyond Vercel's own Git integration, analytics, and third-party integrations. The app is a single-user tool; there is no admin panel, no user dashboard, and no share-link management.
 
 **Tradeoffs to know about:**
 
 - **No OCR:** scanned or image-only PDFs are rejected with an explanation. Supporting them would require an OCR service or local OCR engine, which adds weight and privacy considerations.
 - **Heuristic fallback quality varies:** unusual multi-column layouts, tables, or creative headings may be parsed imperfectly. The fallback covers common single-column resume formats; the LLM path handles more variation when a key is configured.
-- **No persistence:** generated portfolios disappear on server restart or after the one-hour TTL. The downloaded HTML file is permanent and self-contained.
-- **Single process memory:** the store is per-process, so a multi-instance deployment would need shared storage.
+- **No server-side persistence or share links:** a generated portfolio lives only in the browser tab that received it; refreshing starts over. The downloaded HTML file is permanent, self-contained, and can be shared as a file.
 - **LLM availability:** success depends on a valid key, model access, quota, and network access for the selected provider. Any failure degrades to the fallback rather than failing the request.
-- **CORS is allowlist-based:** for local development the defaults cover `localhost:5173` and `127.0.0.1:5173`. Other origins must be added to `CLIENT_ORIGIN`.
+- **CORS is allowlist-based:** for local development the defaults cover `localhost:5173` and `127.0.0.1:5173`; Vercel deployment URLs are added automatically. Custom domains must be added to `CLIENT_ORIGIN`.
 - **No per-user rate limiting:** the assessment does not require it; provider 429 responses are handled by falling back.
 
 ## Verification notes
 
 During development the following checks were run; the temporary test scripts were removed before handoff.
 
-- **API smoke and error tests:** sample upload returned `201` in fallback mode (`meta.extractor: "fallback"`, `fallbackReason: "MISSING_API_KEY"`); preview, download, and resume returned `200`; preview and download were byte-identical, the download had `Content-Disposition: attachment; filename="portfolio-aarav-mehta.html"`, and `/resume` returned `application/pdf` (`inline; filename="sample-resume.pdf"`) byte-identical to the uploaded PDF; CSP (`default-src 'none'`, `script-src 'unsafe-inline'`, `style-src 'unsafe-inline'`, `img-src data: blob:`, `frame-ancestors`), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` were present. Error cases returned the expected codes for non-PDF MIME/spoofed magic bytes (`INVALID_PDF`), corrupt PDF (`PDF_CORRUPT`), missing file (`NO_FILE`), wrong field (`INVALID_UPLOAD`), unknown portfolio ID on preview and resume (`PORTFOLIO_NOT_FOUND`), and disallowed CORS origin (`CORS_NOT_ALLOWED`); earlier rounds also covered over-5 MB, password-protected PDF, and blank/no-text PDF.
+- **API smoke and error tests (local and production):** sample upload returned `201` with `{ id, filename, html, data, meta }`; the returned HTML starts with `<!doctype html>`, contains the restrictive CSP meta tag, and includes the inline lens/reorder script; `filename` is `portfolio-aarav-mehta.html`. Error cases returned the expected codes for non-PDF MIME (`UNSUPPORTED_FILE_TYPE`), fake PDF/spoofed magic bytes (`INVALID_PDF`), missing file (`NO_FILE`), over-4 MB (`FILE_TOO_LARGE`), and disallowed CORS origin (`CORS_NOT_ALLOWED`); earlier rounds also covered wrong field (`INVALID_UPLOAD`), corrupt PDF (`PDF_CORRUPT`), password-protected PDF, and blank/no-text PDF. The old `/api/portfolio/:id` route returns `404 NOT_FOUND`.
+- **Vercel production checks:** `GET /` and the hashed JS/CSS assets returned `200`; `POST /api/upload` with `samples/sample-resume.pdf` returned `201` in about 3.5 s with `meta.extractor: "groq"`, 2 pages, 6 links, and the same-origin `Access-Control-Allow-Origin`; a 4 MB + 10 byte PDF returned `413 FILE_TOO_LARGE`; a disallowed origin returned `403 CORS_NOT_ALLOWED`; wrong MIME, bad magic bytes, and missing file returned `415`, `415`, and `400`. The serverless PDF.js setup uses `pdf-parse/worker` + `CanvasFactory` + `getData()` after an earlier deploy without it failed with a missing canvas/worker error.
 - **LLM service (mocked Groq and Gemini transports):** fenced JSON was stripped and cleaned; invalid JSON was retried once; a schema failure was retried once and then returned `INVALID_OUTPUT`; HTTP 429 did not retry and fell back as `RATE_LIMIT`; a timeout fell back as `TIMEOUT`; Groq 401 and Gemini 400 `API_KEY_INVALID` mapped to `AUTH_ERROR`; blocked Gemini responses mapped to `BLOCKED`; provider selection picked Groq first in `auto` mode and Gemini when forced or when only `GEMINI_API_KEY` is set; successful output set `meta.extractor` to `groq` or `gemini`. Live Groq output was checked once with a valid key. **No live Gemini request was made**, because no Gemini key was available in this environment; live Gemini behaviour should be verified after setting `GEMINI_API_KEY` and `LLM_PROVIDER=gemini`.
 - **Parser and template:** synthetic layouts for creative and sparse resumes parsed correctly; letter-spaced headings were detected; section rendering stayed conditional (empty data renders no sections, no nav, and no script; name-only renders just the hero and footer bar; a single project has no drag grip and no script without a hero); hostile HTML/JS payloads were escaped, invalid email/phone were dropped, and `javascript:`/`data:`/`vbscript:` links were rejected; the rendered document contained no external scripts, stylesheets, or fonts (only inline CSS and one inline script) and its CSP blocks all network access.
-- **Browser end-to-end (headless Chromium, desktop 1440 px and mobile 390 px):** header and hero upload buttons open the file picker; a non-PDF file shows the error view and recovers via **Try again**; a valid PDF shows the processing view and then the result view; **Upload another** and the nav **01 Upload** step return to the landing page; all error states recover with **Try another resume**; the sandboxed iframe renders the portfolio and blocks parent-page access; **Download HTML** saves a file identical to the preview; **View resume** points at the `/resume` endpoint (verified to return the original PDF). On the generated portfolio directly: the CSS-only theme switch changes the body background from white to `rgb(8, 18, 14)`; the hero lens builds its displacement filter (`data-refract="true"`) and moves when dragged; a project card reorders with the ArrowRight/ArrowLeft keys and keeps focus; the only network requests are the document itself and a `blob:` filter map, with no failed requests and no console errors or warnings. The mobile CSS-only nav toggles open and closed; no horizontal overflow appeared on landing, result, or portfolio at either width.
-- **Build:** `npm run build` succeeds for the client; server modules pass syntax checks.
+- **Browser end-to-end (headless Chromium, desktop 1440 px and mobile 390 px):** header and hero upload buttons open the file picker; a non-PDF file shows the error view and recovers via **Try again**; a valid PDF shows the processing view and then the result view; **Upload another** and the nav **01 Upload** step return to the landing page; all error states recover with **Try another resume**; the sandboxed `srcdoc` iframe renders the portfolio and blocks parent-page access; **Download HTML** saves a Blob copy identical to the preview HTML; **View resume** opens a Blob URL of the local PDF; **View full screen** opens the HTML Blob URL. On the generated portfolio directly: the CSS-only theme switch changes the body background from white to `rgb(8, 18, 14)`; the hero lens builds its displacement filter (`data-refract="true"`) and moves when dragged; a project card reorders with the ArrowRight/ArrowLeft keys and keeps focus; the only network requests are the document itself and a `blob:` filter map, with no failed requests and no console errors or warnings. The mobile CSS-only nav toggles open and closed; no horizontal overflow appeared on landing, result, or portfolio at either width. These browser checks predate the stateless result-view change (which swaps the same buttons from API URLs to `srcdoc`/Blob URLs) and should be repeated once in a browser after the final deployment.
+- **Build:** `npm run build` succeeds for the client; server modules pass syntax checks; Vercel production build and function bundling succeed.
 
-**Not verified:** a real Gemini API call, and real-world resumes beyond the synthetic samples. Both are documented above as expected behaviour and depend on the environment/key and the variety of input documents.
+**Not verified:** a live Gemini API call (Groq was verified live both locally and on Vercel), a real browser click-through of the final stateless result view on the production URL, and real-world resumes beyond the synthetic samples. These are documented above as expected behaviour and depend on the environment/key and the variety of input documents.

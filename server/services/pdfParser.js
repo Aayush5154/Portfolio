@@ -1,8 +1,14 @@
+import { CanvasFactory, getData } from 'pdf-parse/worker';
 import { PDFParse } from 'pdf-parse';
 import { AppError } from '../utils/AppError.js';
 import { extractUrlsFromText, uniqueHttpLinks } from '../utils/links.js';
 
 const MIN_MEANINGFUL_CHARS = 30;
+
+// Serverless-safe worker setup (same process, inline worker source).
+// The default setup lazily imports a worker file from node_modules, which can be
+// missing from traced serverless bundles such as Vercel Functions.
+PDFParse.setWorker(getData());
 
 /** Tidy raw PDF text while keeping line breaks, which the fallback parser relies on. */
 export function normalizeExtractedText(text) {
@@ -40,7 +46,7 @@ function mapPdfError(error) {
  * Throws AppError with PDF_PASSWORD_PROTECTED, PDF_CORRUPT, or PDF_NO_TEXT.
  */
 export async function extractPdf(buffer) {
-  const parser = new PDFParse({ data: buffer });
+  const parser = new PDFParse({ data: buffer, CanvasFactory });
 
   try {
     const textResult = await parser.getText({

@@ -4,7 +4,6 @@ import { config } from './config.js';
 import { AppError } from './utils/AppError.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import uploadRoutes from './routes/upload.js';
-import portfolioRoutes from './routes/portfolio.js';
 
 /** Build the Express app. Kept separate from index.js so it can be imported in tests. */
 export function createApp() {
@@ -34,7 +33,6 @@ export function createApp() {
   );
 
   app.use('/api', uploadRoutes);
-  app.use('/api', portfolioRoutes);
 
   app.use((req, res, next) => {
     next(new AppError('API route not found.', { status: 404, code: 'NOT_FOUND' }));

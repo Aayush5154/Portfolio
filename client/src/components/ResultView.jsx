@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { apiUrl } from '../api.js';
 import {
   CodeIcon,
   DownloadIcon,
@@ -12,12 +11,25 @@ import {
 } from './Icons.jsx';
 
 /** Result view: iframe preview, download action, and upload-another action. */
-export default function ResultView({ result, onReset }) {
+export default function ResultView({ result, resumeFile, onReset }) {
   const [frameLoaded, setFrameLoaded] = useState(false);
+  const [urls, setUrls] = useState({ html: '', resume: '' });
 
   useEffect(() => {
     setFrameLoaded(false);
   }, [result.id]);
+
+  // Preview, full-screen viewing, download, and the original resume are all served
+  // from client-side Blob URLs, so no server-side storage is needed.
+  useEffect(() => {
+    const htmlUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html' }));
+    const resumeUrl = resumeFile ? URL.createObjectURL(resumeFile) : '';
+    setUrls({ html: htmlUrl, resume: resumeUrl });
+    return () => {
+      URL.revokeObjectURL(htmlUrl);
+      if (resumeUrl) URL.revokeObjectURL(resumeUrl);
+    };
+  }, [result.id, result.html, resumeFile]);
 
   const data = result.data ?? {};
   const meta = result.meta ?? {};
@@ -26,10 +38,7 @@ export default function ResultView({ result, onReset }) {
   const isAi = meta.extractor === 'groq' || meta.extractor === 'gemini';
   const aiLabel = meta.extractor === 'gemini' ? 'Gemini' : 'Groq';
   const pageCount = Number(meta.pages) || 0;
-  const previewSrc = apiUrl(result.previewUrl);
-  const downloadHref = apiUrl(result.downloadUrl);
-  const resumeHref = apiUrl(result.resumeUrl);
-  const fullscreenHref = previewSrc;
+  const downloadName = result.filename || 'portfolio.html';
 
   const heading = firstName
     ? `Your portfolio is ready, ${firstName}.`
@@ -75,14 +84,19 @@ export default function ResultView({ result, onReset }) {
           </div>
 
           <div className="result-actions">
-            <a className="btn-app btn-app--primary" href={downloadHref} download>
+            <a
+              className="btn-app btn-app--primary"
+              href={urls.html || undefined}
+              download={downloadName}
+              aria-disabled={!urls.html}
+            >
               <DownloadIcon />
               Download HTML
             </a>
-            {resumeHref ? (
+            {urls.resume ? (
               <a
                 className="btn-app btn-app--outline"
-                href={resumeHref}
+                href={urls.resume}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -92,9 +106,10 @@ export default function ResultView({ result, onReset }) {
             ) : null}
             <a
               className="btn-app btn-app--outline"
-              href={fullscreenHref}
+              href={urls.html || undefined}
               target="_blank"
               rel="noopener noreferrer"
+              aria-disabled={!urls.html}
             >
               <ExpandIcon />
               View full screen
@@ -135,7 +150,7 @@ export default function ResultView({ result, onReset }) {
             key={result.id}
             className="preview-frame"
             title={`Portfolio preview${name ? ` for ${name}` : ''}`}
-            src={previewSrc}
+            srcDoc={result.html}
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             onLoad={() => setFrameLoaded(true)}
           />

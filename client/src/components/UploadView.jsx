@@ -6,7 +6,7 @@ const STEPS = [
     number: '01',
     title: 'Upload your PDF',
     copy: 'Drag and drop, or pick a file. No manual data entry.',
-    chips: ['Drag & drop', 'PDF · 5 MB max'],
+    chips: ['Drag & drop', 'PDF · 4 MB max'],
   },
   {
     number: '02',
@@ -71,7 +71,7 @@ export default function UploadView({ onFile, registerPicker }) {
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-meta">
           <span>Resume-to-portfolio — PDF → HTML</span>
-          <span>In-memory · No sign-up · 5 MB max</span>
+          <span>No sign-up · 4 MB max</span>
         </div>
 
         <div className="hero-names">
@@ -105,7 +105,7 @@ export default function UploadView({ onFile, registerPicker }) {
               <p className="card-kicker">Start here</p>
               <h2 id="upload-title">Upload resume</h2>
             </div>
-            <span className="card-badge">PDF · 5 MB max</span>
+            <span className="card-badge">PDF · 4 MB max</span>
           </div>
 
           <button
@@ -137,7 +137,7 @@ export default function UploadView({ onFile, registerPicker }) {
             <span className="dropzone-divider" aria-hidden="true" />
             <span className="dropzone-foot" id="upload-hint">
               <span>Text-based PDF</span>
-              <span>Up to 5 MB</span>
+              <span>Up to 4 MB</span>
               <span>No data entry</span>
             </span>
           </button>
