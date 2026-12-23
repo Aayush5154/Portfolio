@@ -59,6 +59,10 @@ export default defineConfig(({ mode }) => {
           target: apiTarget,
           changeOrigin: false,
         },
+        '/p': {
+          target: apiTarget,
+          changeOrigin: false,
+        },
       },
     },
     preview: {

@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { apiUrl } from '../api.js';
 import {
+  CheckIcon,
   CodeIcon,
+  CopyIcon,
   DownloadIcon,
   ExpandIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   InfoIcon,
   LockIcon,
@@ -10,17 +14,55 @@ import {
   UploadIcon,
 } from './Icons.jsx';
 
-/** Result view: iframe preview, download action, and upload-another action. */
+/** Copy text using the Clipboard API with a fallback for older/insecure contexts. */
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy textarea approach.
+    }
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '0';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  textarea.remove();
+  return ok;
+}
+
+/** Result view: iframe preview, public link, download action, and upload-another action. */
 export default function ResultView({ result, resumeFile, onReset }) {
   const [frameLoaded, setFrameLoaded] = useState(false);
   const [urls, setUrls] = useState({ html: '', resume: '' });
+  const [copyState, setCopyState] = useState('idle');
+  const shareInputRef = useRef(null);
 
   useEffect(() => {
     setFrameLoaded(false);
+    setCopyState('idle');
   }, [result.id]);
 
-  // Preview, full-screen viewing, download, and the original resume are all served
-  // from client-side Blob URLs, so no server-side storage is needed.
+  useEffect(() => {
+    if (copyState !== 'copied') return undefined;
+    const timer = setTimeout(() => setCopyState('idle'), 2400);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+
+  // Preview, full-screen viewing, download, and the original resume are served from
+  // client-side Blob URLs so the live preview and the downloaded copy stay byte-identical.
   useEffect(() => {
     const htmlUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html' }));
     const resumeUrl = resumeFile ? URL.createObjectURL(resumeFile) : '';
@@ -40,11 +82,27 @@ export default function ResultView({ result, resumeFile, onReset }) {
   const pageCount = Number(meta.pages) || 0;
   const downloadName = result.filename || 'portfolio.html';
 
+  const sharePath = typeof result.shareUrl === 'string' ? result.shareUrl : '';
+  const shareLink = sharePath
+    ? new URL(apiUrl(sharePath), window.location.origin).href
+    : '';
+  const previewLabel = shareLink ? shareLink.replace(/^https?:\/\//, '') : 'portfolio.html';
+
   const heading = firstName
     ? `Your portfolio is ready, ${firstName}.`
     : 'Your portfolio is ready.';
 
   const fallbackMessage = !isAi ? meta.fallbackMessage : '';
+
+  async function handleCopyLink() {
+    if (!shareLink) return;
+    const ok = await copyTextToClipboard(shareLink);
+    setCopyState(ok ? 'copied' : 'failed');
+    if (!ok) {
+      shareInputRef.current?.focus();
+      shareInputRef.current?.select();
+    }
+  }
 
   return (
     <main className="result-shell">
@@ -60,7 +118,8 @@ export default function ResultView({ result, resumeFile, onReset }) {
         <div className="result-bar">
           <div className="result-copy">
             <p className="result-lede">
-              Preview the generated site below, then download it as one self-contained HTML file.
+              Preview the generated site below, share its permanent public link, or download it
+              as one self-contained HTML file.
             </p>
 
             <div className="result-tags">
@@ -120,6 +179,58 @@ export default function ResultView({ result, resumeFile, onReset }) {
             </button>
           </div>
         </div>
+
+        {shareLink ? (
+          <section className="share-panel" aria-label="Public portfolio link">
+            <div className="share-intro">
+              <span className="share-badge">
+                <span className="live-dot" aria-hidden="true" />
+                Public link is live
+              </span>
+              <p className="share-text">
+                Anyone with this link can open your portfolio. It stays online permanently, so
+                you can share it anywhere.
+              </p>
+            </div>
+            <div className="share-controls">
+              <input
+                ref={shareInputRef}
+                className="share-url"
+                type="text"
+                readOnly
+                value={shareLink}
+                aria-label="Public portfolio URL"
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <div className="share-buttons">
+                <button
+                  type="button"
+                  className="btn-app btn-app--primary"
+                  onClick={handleCopyLink}
+                >
+                  {copyState === 'copied' ? <CheckIcon /> : <CopyIcon />}
+                  {copyState === 'copied' ? 'Link copied' : 'Copy link'}
+                </button>
+                <a
+                  className="btn-app btn-app--outline"
+                  href={shareLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLinkIcon />
+                  Open public page
+                </a>
+              </div>
+              <p className="share-feedback" role="status" aria-live="polite">
+                {copyState === 'copied'
+                  ? 'Copied! Share this link anywhere.'
+                  : copyState === 'failed'
+                    ? 'Could not copy automatically. The link is selected above — press Ctrl+C or ⌘C.'
+                    : ''}
+              </p>
+            </div>
+          </section>
+        ) : null}
       </section>
 
       <section className="preview-shell" aria-label="Portfolio preview">
@@ -131,7 +242,7 @@ export default function ResultView({ result, resumeFile, onReset }) {
           </div>
           <div className="preview-url">
             <LockIcon />
-            <span>portfolio.html</span>
+            <span>{previewLabel}</span>
           </div>
           <span className="preview-live">
             <span className="live-dot" aria-hidden="true" />
@@ -158,8 +269,8 @@ export default function ResultView({ result, resumeFile, onReset }) {
       </section>
 
       <p className="result-footnote">
-        The download is one HTML file with inline CSS and a small inline script for drag-to-reorder
-        projects. It needs no server, database, or external scripts.
+        Your portfolio is saved permanently at the public link above. The downloaded copy is one
+        HTML file with inline CSS and a small inline script for drag-to-reorder projects.
       </p>
     </main>
   );

@@ -4,6 +4,7 @@ import { upload } from '../middleware/upload.js';
 import { AppError } from '../utils/AppError.js';
 import { extractPdf } from '../services/pdfParser.js';
 import { structureResume } from '../services/resumeService.js';
+import { savePortfolioHtml } from '../services/portfolioStore.js';
 import { renderPortfolio } from '../templates/portfolio.js';
 
 const router = Router();
@@ -28,9 +29,9 @@ function downloadFilename(name) {
 /**
  * POST /api/upload
  * multipart/form-data with a single "resume" field.
- * Pipeline: validate -> extract text/links -> LLM or fallback -> validate/clean -> render.
- * Stateless: the rendered HTML is returned in the response so preview and download work
- * on serverless instances without shared storage.
+ * Pipeline: validate -> extract text/links -> LLM or fallback -> validate/clean -> render
+ * -> persist HTML in Vercel Blob. The response returns the same HTML for instant preview
+ * and download plus a permanent shareUrl (/p/<id>) for the public portfolio page.
  */
 router.post('/upload', upload.single('resume'), async (req, res, next) => {
   try {
@@ -55,9 +56,13 @@ router.post('/upload', upload.single('resume'), async (req, res, next) => {
     const { data, meta } = await structureResume({ text, links });
     const html = renderPortfolio(data);
 
+    const id = randomUUID();
+    await savePortfolioHtml(id, html);
+
     res.status(201).json({
-      id: randomUUID(),
+      id,
       filename: downloadFilename(data.name),
+      shareUrl: `/p/${id}`,
       html,
       data,
       meta: {

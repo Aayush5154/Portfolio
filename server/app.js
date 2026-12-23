@@ -3,12 +3,17 @@ import cors from 'cors';
 import { config } from './config.js';
 import { AppError } from './utils/AppError.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { apiPortfolioRoutes, publicPortfolioRoutes } from './routes/portfolio.js';
 import uploadRoutes from './routes/upload.js';
 
 /** Build the Express app. Kept separate from index.js so it can be imported in tests. */
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+
+  // Public portfolio pages (GET /p/:id) are mounted before CORS so anyone can
+  // open a shared link directly from any browser or origin.
+  app.use(publicPortfolioRoutes);
 
   app.use(
     cors({
@@ -33,6 +38,7 @@ export function createApp() {
   );
 
   app.use('/api', uploadRoutes);
+  app.use('/api', apiPortfolioRoutes);
 
   app.use((req, res, next) => {
     next(new AppError('API route not found.', { status: 404, code: 'NOT_FOUND' }));

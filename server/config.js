@@ -2,9 +2,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-// Load the project-root .env first, then allow an optional server/.env to override it.
+// Load the project-root .env first, then .env.local (created by `vercel env pull`,
+// matching Vite's precedence), then allow an optional server/.env to override it.
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(serverDir, '..', '.env') });
+dotenv.config({ path: path.resolve(serverDir, '..', '.env.local'), override: true });
 dotenv.config({ path: path.resolve(serverDir, '.env'), override: true });
 
 function positiveInt(value, fallback) {
